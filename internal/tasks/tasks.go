@@ -54,7 +54,7 @@ type Task struct {
 	ProgressTotal int             `json:"progressTotal"`
 	Message       string          `json:"message,omitempty"`
 	Error         string          `json:"error,omitempty"`
-	Payload       json.RawMessage `json:"payload,omitempty"`
+	Payload       json.RawMessage `json:"-"`
 	CreatedAt     string          `json:"createdAt"`
 	StartedAt     string          `json:"startedAt,omitempty"`
 	FinishedAt    string          `json:"finishedAt,omitempty"`

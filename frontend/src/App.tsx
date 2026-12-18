@@ -1,101 +1,174 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { GetAppInfo, Ping } from '../wailsjs/go/app/App';
-import type { app } from '../wailsjs/go/models';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EventsOn } from '../wailsjs/runtime/runtime';
+import { api, type AppInfo, type PingResult, type State, type Task } from './lib/api';
+import { describeError, isActiveTask, taskStateLabel, taskTypeLabel } from './lib/format';
+import ActivityView from './components/ActivityView';
+import HealthView from './components/HealthView';
+import LibraryView from './components/LibraryView';
+import ReviewView from './components/ReviewView';
+import SettingsView from './components/SettingsView';
 import './App.css';
 
+const TASK_EVENT = 'library:task';
 const HEARTBEAT_EVENT = 'backend:heartbeat';
 
+type TabId = 'library' | 'review' | 'health' | 'activity' | 'settings';
 type ConnectionState = 'connecting' | 'connected' | 'error';
 
 interface Heartbeat {
-  Sequence: number;
-  SentAt: string;
-  Version: string;
+  Sequence?: number;
+  sequence?: number;
+  Version?: string;
+  version?: string;
 }
 
-function isHeartbeat(value: unknown): value is Heartbeat {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const payload = value as Record<string, unknown>;
-  return (
-    typeof payload.Sequence === 'number' &&
-    typeof payload.SentAt === 'string' &&
-    typeof payload.Version === 'string'
-  );
+const TABS: Array<{ id: TabId; label: string; hint: string }> = [
+  { id: 'library', label: 'Library', hint: 'Scan, scrape and apply' },
+  { id: 'review', label: 'Review', hint: 'Resolve uncertain matches' },
+  { id: 'health', label: 'Health', hint: 'Find library problems' },
+  { id: 'activity', label: 'Activity', hint: 'Tasks and audit log' },
+  { id: 'settings', label: 'Settings', hint: 'Provider and privacy' },
+];
+
+function emptyState(): State {
+  return {
+    romRoot: '',
+    systems: [],
+    providers: [],
+    latestTasks: [],
+  };
 }
 
-function describeError(cause: unknown): string {
-  if (cause instanceof Error) {
-    return cause.message;
-  }
-  if (typeof cause === 'string' && cause.trim() !== '') {
-    return cause;
-  }
-  return 'The backend did not return an error message.';
-}
-
-function formatHeartbeatTime(timestamp: string): string {
-  const parsed = new Date(timestamp);
-  if (Number.isNaN(parsed.getTime())) {
-    return timestamp;
-  }
-  return parsed.toLocaleTimeString();
+function upsertTask(list: Task[], task: Task): Task[] {
+  const filtered = list.filter((item) => item.id !== task.id);
+  return [task, ...filtered].slice(0, 20);
 }
 
 function App() {
-  const [info, setInfo] = useState<app.AppInfo | null>(null);
-  const [ping, setPing] = useState<app.PingResult | null>(null);
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [ping, setPing] = useState<PingResult | null>(null);
+  const [state, setState] = useState<State>(() => emptyState());
   const [connection, setConnection] = useState<ConnectionState>('connecting');
-  const [error, setError] = useState<string | null>(null);
-  const [heartbeat, setHeartbeat] = useState<Heartbeat | null>(null);
-  const [heartbeatCount, setHeartbeatCount] = useState(0);
-  const active = useRef(true);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabId>('library');
+  const [heartbeat, setHeartbeat] = useState<{ sequence: number; version: string } | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
+  const mounted = useRef(true);
+
+  const refreshState = useCallback(async () => {
+    try {
+      const next = await api.getLibraryState();
+      if (mounted.current) {
+        setState(next);
+      }
+    } catch (cause) {
+      if (mounted.current) {
+        setGlobalError(describeError(cause));
+      }
+    }
+  }, []);
 
   const checkBackend = useCallback(async () => {
     setConnection('connecting');
-    setError(null);
+    setGlobalError(null);
     try {
-      const [nextInfo, nextPing] = await Promise.all([GetAppInfo(), Ping()]);
-      if (!active.current) {
+      const [nextInfo, nextPing] = await Promise.all([api.getAppInfo(), api.ping()]);
+      if (!mounted.current) {
         return;
       }
       setInfo(nextInfo);
       setPing(nextPing);
       setConnection('connected');
+      await refreshState();
     } catch (cause) {
-      if (!active.current) {
+      if (!mounted.current) {
         return;
       }
       setConnection('error');
       setPing(null);
-      setError(describeError(cause));
+      setGlobalError(describeError(cause));
     }
-  }, []);
+  }, [refreshState]);
 
   useEffect(() => {
-    active.current = true;
+    mounted.current = true;
 
-    const unsubscribe = EventsOn(HEARTBEAT_EVENT, (payload: unknown) => {
-      if (!isHeartbeat(payload)) {
-        setError('Received an invalid background event payload.');
+    const unsubscribeTasks = EventsOn(TASK_EVENT, (payload: unknown) => {
+      if (typeof payload !== 'object' || payload === null) {
         return;
       }
-      setHeartbeat(payload);
-      setHeartbeatCount((count) => count + 1);
+      const task = payload as Task;
+      if (typeof task.id !== 'number' || typeof task.type !== 'string') {
+        return;
+      }
+      setState((current) => ({
+        ...current,
+        latestTasks: upsertTask(current.latestTasks ?? [], task),
+      }));
+      if (
+        !isActiveTask(task.state) &&
+        (task.state === 'succeeded' || task.state === 'failed' || task.state === 'cancelled')
+      ) {
+        setRefreshKey((value) => value + 1);
+        void refreshState();
+      }
+    });
+
+    const unsubscribeHeartbeat = EventsOn(HEARTBEAT_EVENT, (payload: unknown) => {
+      if (typeof payload !== 'object' || payload === null) {
+        return;
+      }
+      const beat = payload as Heartbeat;
+      const sequence = beat.Sequence ?? beat.sequence ?? 0;
+      const version = beat.Version ?? beat.version ?? '';
+      setHeartbeat({ sequence, version });
     });
 
     void checkBackend();
 
     return () => {
-      active.current = false;
-      unsubscribe();
+      mounted.current = false;
+      unsubscribeTasks();
+      unsubscribeHeartbeat();
     };
-  }, [checkBackend]);
+  }, [checkBackend, refreshState]);
 
-  const version = info?.Version ?? '0.1.0-dev';
-  const commit = info?.Commit && info.Commit !== 'unknown' ? info.Commit.slice(0, 7) : 'local';
+  const activeTask = useMemo(
+    () => (state.latestTasks ?? []).find((task) => isActiveTask(task.state)) ?? null,
+    [state.latestTasks],
+  );
+
+  const handleTaskStarted = useCallback((task: Task) => {
+    setState((current) => ({
+      ...current,
+      latestTasks: upsertTask(current.latestTasks ?? [], task),
+    }));
+  }, []);
+
+  const handleCancelActive = useCallback(async () => {
+    if (!activeTask) {
+      return;
+    }
+    setCancelling(true);
+    try {
+      const updated = await api.cancelTask(activeTask.id);
+      setState((current) => ({
+        ...current,
+        latestTasks: upsertTask(current.latestTasks ?? [], updated),
+      }));
+    } catch (cause) {
+      setGlobalError(describeError(cause));
+    } finally {
+      setCancelling(false);
+    }
+  }, [activeTask]);
+
+  const handleLibraryChanged = useCallback(async () => {
+    setRefreshKey((value) => value + 1);
+    await refreshState();
+  }, [refreshState]);
+
   const statusLabel =
     connection === 'connected'
       ? 'Backend connected'
@@ -103,121 +176,128 @@ function App() {
         ? 'Backend unavailable'
         : 'Connecting';
 
+  const activeTab = TABS.find((item) => item.id === tab) ?? TABS[0];
+  const progressPercent =
+    activeTask && activeTask.progressTotal > 0
+      ? Math.min(100, Math.round((activeTask.progressDone / activeTask.progressTotal) * 100))
+      : 0;
+
   return (
-    <main className="shell">
-      <header className="masthead">
+    <div className="app-shell">
+      <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
             LS
           </span>
           <div>
-            <p className="eyebrow">Local-first game library</p>
+            <p className="eyebrow">Local-first retro library</p>
             <h1>LightScraper</h1>
           </div>
         </div>
-        <div className={`status status-${connection}`} role="status" aria-live="polite">
-          <span className="status-dot" aria-hidden="true" />
-          {statusLabel}
-        </div>
-      </header>
-
-      <section className="hero" aria-labelledby="hero-heading">
-        <div>
-          <p className="eyebrow">Desktop foundation</p>
-          <h2 id="hero-heading">A small, verifiable starting point.</h2>
-          <p className="hero-copy">
-            This build validates the Wails bridge, background events, and the SQLite migration path.
-            Library scanning and scraping are intentionally not enabled yet.
-          </p>
-        </div>
-        <button
-          className="check-button"
-          type="button"
-          onClick={() => void checkBackend()}
-          disabled={connection === 'connecting'}
-        >
-          {connection === 'connecting' ? 'Checking…' : 'Check backend'}
-        </button>
-      </section>
-
-      {error ? (
-        <div className="error-panel" role="alert">
-          <strong>Backend error.</strong> {error}
-        </div>
-      ) : null}
-
-      <div className="grid">
-        <section className="card" aria-labelledby="bridge-heading">
-          <div className="card-heading">
-            <p className="card-kicker">Go → React</p>
-            <h3 id="bridge-heading">Bridge call</h3>
+        <nav className="nav" aria-label="Main navigation">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`nav-item ${tab === item.id ? 'active' : ''}`}
+              onClick={() => setTab(item.id)}
+              aria-current={tab === item.id ? 'page' : undefined}
+            >
+              <span>{item.label}</span>
+              <span className="nav-hint">{item.hint}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          <div className={`status status-${connection}`} role="status" aria-live="polite">
+            <span className="status-dot" aria-hidden="true" />
+            {statusLabel}
           </div>
-          <p className="card-value">{ping?.Message ?? 'Waiting for the backend…'}</p>
-          <dl className="details">
-            <div>
-              <dt>Application</dt>
-              <dd>{info?.Name ?? 'LightScraper'}</dd>
-            </div>
-            <div>
-              <dt>Version</dt>
-              <dd>{version}</dd>
-            </div>
-            <div>
-              <dt>Commit</dt>
-              <dd>{commit}</dd>
-            </div>
-            <div>
-              <dt>Schema</dt>
-              <dd>{ping ? `v${ping.SchemaVersion}` : '—'}</dd>
-            </div>
-            <div>
-              <dt>Go runtime</dt>
-              <dd>{ping?.GoVersion ?? '—'}</dd>
-            </div>
-          </dl>
-        </section>
+          <p className="muted tiny">
+            v{info?.version ?? '0.1.0-dev'} · schema {ping ? `v${ping.schemaVersion}` : '—'}
+          </p>
+          <button
+            type="button"
+            className="button ghost small"
+            onClick={() => void checkBackend()}
+            disabled={connection === 'connecting'}
+          >
+            Recheck backend
+          </button>
+        </div>
+      </aside>
 
-        <section className="card" aria-labelledby="events-heading">
-          <div className="card-heading">
-            <p className="card-kicker">Go background → React</p>
-            <h3 id="events-heading">Event stream</h3>
+      <div className="workspace">
+        <header className="topbar">
+          <div>
+            <p className="eyebrow">{activeTab.hint}</p>
+            <h2>{activeTab.label}</h2>
           </div>
-          <p className="card-value">
-            {heartbeat
-              ? `Heartbeat #${heartbeat.Sequence} received`
-              : 'Waiting for the first background event…'}
-          </p>
-          <dl className="details">
-            <div>
-              <dt>Subscription</dt>
-              <dd>backend:heartbeat</dd>
+          {activeTask ? (
+            <div className="active-task" role="status" aria-live="polite">
+              <div className="active-task-text">
+                <strong>{taskTypeLabel(activeTask.type)}</strong>
+                <span className="muted small">
+                  {' '}
+                  {taskStateLabel(activeTask.state)}
+                  {activeTask.progressTotal > 0
+                    ? ` · ${activeTask.progressDone}/${activeTask.progressTotal}`
+                    : ''}
+                  {activeTask.message ? ` · ${activeTask.message}` : ''}
+                </span>
+              </div>
+              <div className="progress-track compact">
+                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
+              </div>
+              {activeTask.state === 'running' || activeTask.state === 'queued' ? (
+                <button
+                  type="button"
+                  className="button danger small"
+                  onClick={() => void handleCancelActive()}
+                  disabled={cancelling}
+                >
+                  {cancelling ? 'Cancelling…' : 'Cancel'}
+                </button>
+              ) : null}
             </div>
-            <div>
-              <dt>Events seen</dt>
-              <dd>{heartbeatCount}</dd>
-            </div>
-            <div>
-              <dt>Last event</dt>
-              <dd>{heartbeat ? formatHeartbeatTime(heartbeat.SentAt) : '—'}</dd>
-            </div>
-            <div>
-              <dt>Cleanup</dt>
-              <dd>Unsubscribe on unmount</dd>
-            </div>
-          </dl>
-          <p className="event-note">
-            The Go loop is stopped by the Wails shutdown hook; the React listener returns the
-            generated unsubscribe function from its effect cleanup.
-          </p>
-        </section>
+          ) : null}
+        </header>
+
+        {globalError ? (
+          <div className="alert error" role="alert">
+            <strong>Backend error.</strong> {globalError}
+          </div>
+        ) : null}
+
+        <main className="content">
+          {tab === 'library' ? (
+            <LibraryView
+              state={state}
+              activeTask={activeTask}
+              refreshKey={refreshKey}
+              onStateChanged={refreshState}
+              onTaskStarted={handleTaskStarted}
+            />
+          ) : null}
+          {tab === 'review' ? (
+            <ReviewView refreshKey={refreshKey} onLibraryChanged={handleLibraryChanged} />
+          ) : null}
+          {tab === 'health' ? <HealthView refreshKey={refreshKey} /> : null}
+          {tab === 'activity' ? (
+            <ActivityView refreshKey={refreshKey} onLibraryChanged={handleLibraryChanged} />
+          ) : null}
+          {tab === 'settings' ? (
+            <SettingsView
+              info={info}
+              ping={ping}
+              providers={state.providers ?? []}
+              heartbeat={heartbeat}
+              connection={connection}
+            />
+          ) : null}
+        </main>
       </div>
-
-      <footer className="footer">
-        <span>LS-T001 foundation</span>
-        <span aria-hidden="true">/</span>
-        <span>No ROM, provider, or gamelist.xml features enabled</span>
-      </footer>
-    </main>
+    </div>
   );
 }
 

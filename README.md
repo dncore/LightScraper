@@ -1,273 +1,301 @@
 # LightScraper
 
 LightScraper is a local-first desktop game library manager for retro game
-collectors. This repository currently contains the **LS-T001 desktop
-foundation** (Wails + React + TypeScript, minimal Go bridge, background event
-demo, initialized SQLite), the **LS-T002 standalone ROM scanner** (read-only,
-in-memory Batocera directory scanning), the **LS-T003-A gamelist.xml core**
-(strict in-memory parsing, source-preserving views and local edits), and the
-**LS-T003-B safe-write layer** (same-directory temp/backup, verified replace and
-snapshot refresh).
+collectors. It scans a Batocera / EmulationStation `roms/` library, matches ROM
+files against a metadata provider, downloads media into a local cache, and
+updates `gamelist.xml` non-destructively with backups and an audit log.
 
-Metadata providers, media download, and the full product UI are not implemented
-yet. See [`docs/rom-scanner.md`](docs/rom-scanner.md) for the scanner boundary,
-[`docs/gamelist-compatibility.md`](docs/gamelist-compatibility.md) for the
-gamelist boundary, and [`docs/gamelist-write.md`](docs/gamelist-write.md) for the
-save contract and platform policy.
+The desktop application is built with **Wails v2 + Go + React/TypeScript +
+SQLite** as a modular monolith. ROM files are always opened read-only; the app
+never moves, renames, deletes, or modifies a ROM.
+
+## Features (v0.1 MVP)
+
+- **Read-only ROM scanner** — discovers Batocera system directories and parses
+  `_info.txt` extension rules (stable 43.1 and master formats), skips hidden
+  files, symlinks and `bios/`, and reports structured scan issues.
+- **Source-preserving gamelist reader/writer** — indexes original XML bytes,
+  preserves unknown fields/nodes/attributes/comments/namespaces/order, edits
+  only targeted spans, creates new entries/empty gamelists safely, writes via
+  same-directory temp file + exclusive backup + atomic replace on Unix, and
+  keeps a backup and audit log.
+- **Metadata model & deterministic matcher** — parses regions, revisions,
+  discs and tags from filenames, scores provider candidates with explainable
+  thresholds, and never auto-applies ambiguous matches.
+- **Providers** — ScreenScraper WebAPI v2 (credentials from environment only)
+  plus an in-memory mock provider used by tests. HTTP timeouts, rate limiting,
+  retries, `Retry-After`, quota/auth error classification and credential
+  redaction are built in.
+- **Media pipeline** — validated image/video/PDF downloads with SSRF
+  protection, size limits, content validation, content-addressed cache,
+  dependency-free image downscaling and conflict-safe copies into system
+  folders.
+- **Non-destructive gamelist apply** — fill-empty-fields default policy,
+  explicit overwrite selection, media overwrite opt-in, and an SQLite audit
+  log. Existing user metadata is never silently overwritten.
+- **Persistent task queue** — scan, scrape and apply run as SQLite-backed
+  tasks. Completed work survives app restarts; interrupted/running tasks
+  resume; progress is reported live to the UI.
+- **Review queue** — inspect ambiguous matches, choose a candidate manually or
+  reject a match.
+- **Library Health** — read-only checks for missing/invalid gamelists, orphan
+  entries, missing ROMs/media, unsafe XML paths, failed downloads, unscraped or
+  ambiguous metadata.
+- **Desktop UI** — Library, Review, Health, Activity and Settings views in a
+  single responsive dark interface.
 
 ## Stack
 
 | Component | Choice |
 | --- | --- |
 | Desktop shell | Wails v2.17.1 |
-| Backend | Go 1.26+ (tested with Go 1.27.0) |
-| Frontend | React 19 + TypeScript 5.9 + Vite 7 |
-| Database | SQLite via `modernc.org/sqlite` v1.61.1 (pure Go, no CGO) |
+| Backend | Go 1.27.x |
+| Frontend | React 19 + TypeScript 5.9 + Vite 7 + Vitest |
+| Database | SQLite via `modernc.org/sqlite` (pure Go, no CGO) |
 | Logging | Go standard library `log/slog` |
-
-### Why Wails v2 instead of v3
-
-Wails v3.1.0 is a stable release, but v3.0.0 was published on 2026-10-26 and v3
-follows a weekly minor-release cadence. Wails v2.17.1 is the current maintained
-v2 release, has a mature application/event/binding API, and works with the
-GTK3 + WebKit2GTK 4.1 stack available on the development machine. The
-repository pins the CLI and `go.mod` version instead of using `@latest`.
-
-The project can revisit Wails v3 later if its API and release cadence are a
-good fit. That would be a separate technical decision, not an implicit upgrade.
-
-### Why `modernc.org/sqlite`
-
-`modernc.org/sqlite` is a pure-Go SQLite implementation. It avoids adding a
-second CGO dependency beyond Wails itself and keeps Go tests and cross-platform
-builds independent of a C SQLite toolchain. The alternative,
-`github.com/mattn/go-sqlite3`, requires CGO and a platform C compiler and makes
-cross-compilation and static packaging less predictable.
-
-The migration runner is intentionally small: each embedded SQL file is
-applied in a transaction and recorded in `schema_migrations`. LS-T001 creates
-only that metadata table; business schemas will be added by later tasks.
-
-## Repository layout
-
-```text
-.
-├── main.go                         Wails entry point and dependency wiring
-├── assets_production.go            Embeds frontend/dist for production/debug builds
-├── assets_dev.go                   Empty asset FS for dev/test builds
-├── internal/app/                   Bound service, bridge calls, heartbeat event loop
-├── internal/config/                Environment/default configuration
-├── internal/database/              SQLite connection pool and migration runner
-│   └── migrations/                 Embedded, ordered SQL migrations
-├── internal/logging/               slog setup
-├── internal/version/               Build-time name/version/commit metadata
-├── internal/library/scanner/       Read-only Batocera ROM directory scanner
-├── internal/library/gamelist/      Source-preserving gamelist.xml parser/editor/writer (T003-A/B)
-├── docs/rom-scanner.md             Scanner semantics, evidence, and limitations
-├── docs/gamelist-compatibility.md  gamelist XML/namespace/path preservation boundary
-├── docs/gamelist-write.md          Save/backup/replace/snapshot/platform policy
-├── frontend/                       React + TypeScript source and Wails bindings
-├── build/                          Wails platform metadata and app icons
-├── .github/workflows/ci.yml        Tests, formatting, and platform build matrix
-└── wails.json                      Wails v2 project configuration
-```
-
-The Go application is a modular monolith. There is no HTTP server, provider
-layer, task queue, or business repository yet.
+| Tests | Go tests/race/fuzz/benchmarks, Vitest + Testing Library |
 
 ## Prerequisites
 
-Install the pinned Wails CLI:
+- Go 1.27+ (module declares `go 1.26.0`; CI uses Go 1.27.x)
+- Node.js 22+ (Node 20.19+ also works) and npm
+- Pinned Wails CLI:
 
-```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
-```
+  ```bash
+  go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+  ```
 
-Make sure `$(go env GOPATH)/bin` is on `PATH`.
+- Linux: GTK3 + WebKit2GTK 4.1 development headers
 
-### Linux
+  ```bash
+  # Arch Linux
+  sudo pacman -S --needed base-devel gtk3 webkit2gtk-4.1
+  # Ubuntu/Debian
+  sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+  ```
 
-Wails v2 needs GTK3 and WebKitGTK development headers. This project uses the
-WebKit2GTK 4.1 build tag (`webkit2_41`, configured in `wails.json`).
-
-Arch Linux:
-
-```bash
-sudo pacman -S --needed base-devel gtk3 webkit2gtk-4.1
-```
-
-Ubuntu/Debian:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
-```
-
-If a distribution only provides WebKit2GTK 4.0, remove `build:tags` from
-`wails.json` and use Wails' default 4.0 backend. This configuration has not
-been tested with 4.0.
-
-### macOS
-
-Install Xcode Command Line Tools. Wails uses the system WebKit view; no
-additional webview package is required.
-
-### Windows
-
-Install WebView2 (included with current Windows 10/11) and the Go toolchain.
-NSIS is only needed if you create an installer.
-
-### Frontend
-
-Node.js 20.19+ or 22+ and npm. The checked-in `package-lock.json` is the
-source of truth.
+- macOS: Xcode Command Line Tools
+- Windows: WebView2 (included with current Windows 10/11)
 
 ## Development
-
-From a clean checkout:
 
 ```bash
 npm ci --prefix frontend
 WAILS_DEV_ALLOWED_HOSTS=wails.localhost wails dev
 ```
 
-`wails dev` starts the Vite dev server and the desktop window. The first build
-can take a few minutes while Go modules compile.
+`WAILS_DEV_ALLOWED_HOSTS=wails.localhost` is needed by the Wails v2.17.1
+development proxy's host check. It has no effect on production builds and must
+not be widened to remote hosts. On Windows PowerShell use
+`$env:WAILS_DEV_ALLOWED_HOSTS = 'wails.localhost'`.
 
-`WAILS_DEV_ALLOWED_HOSTS` is needed with Wails v2.17.1: its development asset
-proxy uses the `wails.localhost` hostname, and the release's DNS-rebinding
-guard otherwise rejects that one request. The setting only trusts that
-hostname for the local dev server; it does not affect production builds and
-must not be widened to remote hosts. On Windows PowerShell, set it with
-`$env:WAILS_DEV_ALLOWED_HOSTS = 'wails.localhost'` before running `wails dev`.
+## Provider configuration
 
-Press `Ctrl+C` to stop the process.
+LightScraper never stores provider credentials in the repository, database,
+task payloads, or logs. ScreenScraper credentials are read from environment
+variables at startup:
+
+```text
+LIGHTSCRAPER_SCREENSCRAPER_DEV_ID          # developer ID (required to enable)
+LIGHTSCRAPER_SCREENSCRAPER_DEV_PASSWORD    # developer password (required)
+LIGHTSCRAPER_SCREENSCRAPER_SOFTNAME        # optional, defaults to LightScraper
+LIGHTSCRAPER_SCREENSCRAPER_USER            # optional member account
+LIGHTSCRAPER_SCREENSCRAPER_PASSWORD        # optional member password
+LIGHTSCRAPER_SCREENSCRAPER_BASE_URL        # optional override (tests/self-host)
+```
+
+Without credentials, scanning, review and gamelist editing still work; the UI
+shows the provider as *Not configured* and disables scraping. Register your
+client with ScreenScraper and review their terms before using the live API.
+
+Local data: default data directory is the platform user config directory plus
+`LightScraper` (`~/.config/LightScraper` on Linux,
+`~/Library/Application Support/LightScraper` on macOS,
+`%AppData%\LightScraper` on Windows). Override with `LIGHTSCRAPER_DATA_DIR`
+(for example for portable installs or tests). The data directory contains
+`lightscraper.db` and the `media/` cache. Log level is controlled with
+`LIGHTSCRAPER_LOG_LEVEL` (`debug`, `info`, `warn`, `error`).
+
+## Workflow in the desktop app
+
+1. **Library** — choose a ROM root (e.g. `/media/share/roms`), run *Scan
+   library*. Systems and ROMs are indexed in SQLite; scan issues are listed.
+2. **Scrape** — choose the configured provider and options (skip already
+   matched ROMs, download media, optional max image dimension), then scrape
+   the selected system or the whole library. Progress and cancellation appear
+   in the header and Activity view.
+3. **Review** — uncertain matches (ambiguous or no match) are listed with
+   provider candidates. Pick the right candidate manually or reject the match.
+4. **Apply** — write matched metadata to `gamelist.xml`. The default policy
+   fills empty fields only. You can explicitly select fields to overwrite,
+   opt into overwriting differing media files, and choose whether a missing
+   `gamelist.xml` may be created. Every apply is logged.
+5. **Health** — inspect errors, warnings and info findings with severity
+   filters; refresh after changes.
+6. **Activity** — see persistent tasks (including resumed/interrupted ones),
+   cancel queued/running work, and review the gamelist apply audit trail.
+
+## Safety and privacy guarantees
+
+- **ROM files are read-only.** Scanning uses `Lstat`/`ReadDir`/`ReadFile` only;
+  no code path writes, renames, moves, or deletes ROMs.
+- **Non-destructive XML edits.** LightScraper edits original bytes by span
+  rather than re-serializing a parsed struct. Unknown fields, unknown nodes,
+  attributes, comments, CDATA, namespaces, order and whitespace are preserved.
+  Existing non-empty values are protected by the `FillEmptyOnly` default.
+- **Safe writes.** Existing gamelist updates use a same-directory temp file,
+  fsync, unique exclusive backup, optimistic concurrency checks and `os.Rename`.
+  New gamelists are published with an exclusive hard link so an existing file
+  can never be overwritten. On failure the original file stays intact; backups
+  are never overwritten or automatically deleted.
+- **No credential leaks.** Provider passwords are read from environment
+  variables only. Error messages never embed raw request URLs or response
+  bodies. Provider and client formatting redacts credentials; a dedicated
+  `internal/redact` package is unit-tested for URL and text redaction.
+- **SSRF-safe media downloads.** Media URLs must be HTTP(S) without user info;
+  loopback, private, link-local, multicast and unspecified addresses are
+  rejected at dial time (DNS-rebinding resistant), including redirects.
+  Downloaded content is size-limited and validated against the expected media
+  type before entering the cache.
+- **Bounded filesystem writes.** Apply only copies media inside the chosen
+  system directory, refuses symlinked destinations/directories, and never writes
+  media referenced by untrusted XML paths. Gamelist XML paths are only
+  classified lexically and never followed for reads/writes.
+- **No secrets or real user data in the repository.** Tests use temporary
+  directories, synthetic fixtures, mock providers and localhost HTTP test
+  servers with fake credentials.
+
+See `docs/architecture.md`, `docs/privacy.md`, `docs/rom-scanner.md`,
+`docs/gamelist-compatibility.md`, and `docs/gamelist-write.md` for details.
+
+## Repository layout
+
+```text
+main.go                         Wails entry point
+internal/app/                   Wails bindings, lifecycle, task events
+internal/config/                Data dir / log level configuration
+internal/database/              SQLite pool, migration runner, migrations
+internal/library/scanner/       Read-only Batocera ROM scanner
+internal/library/gamelist/      Source-preserving gamelist XML engine
+internal/library/metadata/      Canonical metadata, filename parser, matcher, planner
+internal/library/store/         SQLite repository for library state
+internal/library/health/        Library health analyzer
+internal/library/service/       Orchestration: scan, scrape, media, apply, health
+internal/media/                 Downloader, cache, image resize, media apply
+internal/provider/              Provider interface/registry
+internal/provider/mock/         In-memory provider for tests
+internal/provider/screenscraper ScreenScraper WebAPI v2 client
+internal/redact/                Credential redaction helpers
+internal/tasks/                 Persistent SQLite task queue + workers
+internal/logging/, version/     Logging and build metadata
+frontend/                       React + TypeScript UI, Wails bindings, Vitest tests
+build/                          Wails platform metadata
+.github/workflows/              CI and tag-driven release workflows
+docs/                           Compatibility, scanner, write and architecture docs
+```
 
 ## Tests and checks
 
+Backend:
+
 ```bash
-# Backend tests (the webkit2_41 tag is required for the Wails main package)
 go test -tags webkit2_41 ./...
+go test -race -tags webkit2_41 ./...
 go vet -tags webkit2_41 ./...
+test -z "$(gofmt -l main.go assets_*.go internal)"
 
-# Frontend
-npm --prefix frontend run typecheck
-npm --prefix frontend run build
-npm --prefix frontend run format:check
+# Fuzzing (short runs; CI does not fuzz)
+go test -run=^$ -fuzz=FuzzParseMarshalNoEdit -fuzztime=5s ./internal/library/gamelist
+go test -run=^$ -fuzz=FuzzSetFieldBoundary -fuzztime=5s ./internal/library/gamelist
+go test -run=^$ -fuzz=FuzzParseROMName -fuzztime=5s ./internal/library/metadata
+go test -run=^$ -fuzz=FuzzMatchScoreBounds -fuzztime=5s ./internal/library/metadata
 
-# Go formatting
-test -z "$(gofmt -l main.go internal)"
+# Benchmarks (optional)
+go test -run=^$ -bench=. -benchtime=200ms ./internal/library/metadata ./internal/library/gamelist
 ```
 
-The database tests use temporary directories and do not touch the user data
-directory. Go tests and development builds use an empty asset filesystem, so
-they do not require `frontend/dist`; only production/debug Wails builds embed
-the Vite output.
+Frontend:
 
-## Build
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+npm --prefix frontend run format:check
+npm --prefix frontend run build
+```
+
+Build:
 
 ```bash
 wails build -clean
 ```
 
-The output is written to `build/bin/`. The filename and platform packaging are
-controlled by `wails.json` and Wails' platform metadata.
-
-To stamp version metadata into the binary:
+To stamp version metadata:
 
 ```bash
 VERSION=0.1.0
 COMMIT=$(git rev-parse --short HEAD)
 BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-
 wails build -clean \
   -ldflags "-X github.com/dncore/lightscraper/internal/version.Version=${VERSION} \
             -X github.com/dncore/lightscraper/internal/version.Commit=${COMMIT} \
             -X github.com/dncore/lightscraper/internal/version.BuildDate=${BUILD_DATE}"
 ```
 
-## Configuration and local data
+CI runs on Linux (Go tests/vet/format, frontend typecheck/tests/format/build),
+and builds the desktop app on Linux amd64, macOS arm64 and Windows amd64 with
+native cross-platform Go tests. Pushing a `v*` tag runs the Release workflow,
+building and attaching Linux/macOS/Windows artifacts to a GitHub Release.
 
-- Default data directory: the platform user config directory plus
-  `LightScraper` (for example `~/.config/LightScraper` on Linux).
-- `LIGHTSCRAPER_DATA_DIR` overrides the data directory. Use this for a portable
-  or test installation.
-- `LIGHTSCRAPER_LOG_LEVEL` accepts `debug`, `info`, `warn`, or `error`; the
-  default is `info`.
-- The SQLite database is `lightscraper.db` inside the data directory. Database
-  files, WAL files, and local environment files are git-ignored.
-
-The application does not intentionally log database paths, environment
-contents, API keys, or user data. No real ROMs, credentials, or databases
-belong in this repository.
-
-## ROM library scanner
-
-LS-T002 provides a standalone read-only scanner in
-`internal/library/scanner`. It reads Batocera `_info.txt` extension metadata,
-finds matching regular files recursively, and returns in-memory results with
-structured issues. It is not wired into the UI or database.
-
-See [`docs/rom-scanner.md`](docs/rom-scanner.md) for the exact input semantics,
-official `_info.txt` evidence, path/symlink policy, error model, and known
-limitations.
-
-## gamelist.xml core
-
-LS-T003-A adds `internal/library/gamelist`, a strict UTF-8 parser and
-source-span editor for Batocera/EmulationStation `gamelist.xml`. It preserves
-the original bytes, including BOM, namespaces, comments, CDATA, unknown nodes
-and attributes, duplicates and formatting; field edits are applied by byte
-splice in memory.
-
-LS-T003-B adds `Document.Save`: it writes only the private loaded
-`<systemDir>/gamelist.xml`, uses a same-directory temporary file and an
-exclusive backup, distinguishes unsupported directory sync from real I/O
-errors, verifies the replacement result, and refreshes the Document from the
-actual target or marks it stale. It does not write ROM/media files, create
-missing targets, auto-clean backups, or add a lock.
-
-See [`docs/gamelist-compatibility.md`](docs/gamelist-compatibility.md) for the
-upstream evidence, preservation semantics and T003-A limits, and
-[`docs/gamelist-write.md`](docs/gamelist-write.md) for the T003-B save contract,
-state table, platform matrix and known risks.
-
-## Current verification status
+## Platform verification status
 
 | Platform | Build | Actual launch |
 | --- | --- | --- |
-| Linux amd64 | Verified locally | Verified locally |
-| macOS arm64 | Built by CI; not verified locally | Not launched |
-| Windows amd64 | Built by CI; not verified locally | Not launched |
+| Linux amd64 | Verified in CI; earlier task verified locally | Verified locally in LS-T001 (Xvfb/X11); GUI workflow changes verified by tests |
+| macOS arm64 | Built locally on macOS arm64 and in CI | Not manually GUI-launched in CI; backend/UI tests pass locally |
+| Windows amd64 | Built and tested in CI | Not manually launched |
 
-"Verified locally" means the command was run in this checkout and the window
-was started. The macOS and Windows entries are build results from the
-GitHub-hosted CI matrix, not from a local machine. The CI matrix is a build
-check, not a substitute for a manual launch on macOS or Windows.
+Code signing, notarization, installers and auto-update are not part of v0.1.
 
-## Known limitations
+## Known limitations (v0.1)
 
-- The heartbeat is a deliberately small event demo, not a persistent task
-  scheduler. It runs every two seconds while the window is open and stops via
-  the Wails shutdown hook.
-- SQLite uses one connection (`MaxOpenConns(1)`) for deterministic PRAGMAs and
-  simple WAL behavior. This will need measurement before adding concurrent
-  workers.
-- The first migration creates only `schema_migrations`; there are no library
-  or provider tables yet.
-- macOS and Windows runtime behavior is not manually tested in this task.
-  Code signing, notarization, installers, and auto-update are out of scope.
-- Wails v2.17.1's development proxy requires `WAILS_DEV_ALLOWED_HOSTS=wails.localhost`
-  in this environment. The desktop dev window still loaded without it, but the
-  proxy logged a non-fatal 403 for its own `wails.localhost` request.
-- The Wails-generated bindings under `frontend/wailsjs/` are committed because
-  the frontend typecheck relies on them. They are regenerated by
-  `wails build`/`wails dev`; do not hand-edit them.
+- **Matching is filename-based** (normalized title, aliases, regions and
+  platform filtering). ROM hashing (CRC32/MD5) is not performed yet, so
+  unusual filenames may need manual review.
+- **Scraper tasks are sequential** and respect a conservative default
+  provider rate limit (1 request/second). ScreenScraper live behavior depends
+  on your registered client credentials and quotas; automated tests cover the
+  client against a local mock HTTP server.
+- **Concurrency is optimistic, not locked.** Gamelist writes detect concurrent
+  modifications and refuse, but a small check-to-rename window and network
+  filesystems cannot provide strict cross-process guarantees. No app-level file
+  lock is implemented.
+- **Windows/macOS directory sync**: directory fsync is best-effort (warning on
+  unsupported platforms); Windows uses `os.Rename` (MoveFileEx) semantics and
+  does not preserve original ACLs/ownership. `SaveNew` relies on `os.Link` for
+  exclusive publication.
+- **Image handling** supports JPEG/PNG/GIF validation and box-filter downscale
+  for JPEG/PNG; animated GIF resizing is skipped, and there is no WebP/AVIF
+  support or transcoding.
+- **Media formats**: video downloads validate common containers and image
+  fields are decoded; manuals accept PDF or images. HTML error pages are
+  rejected.
+- **No multi-user/cloud sync, BIOS handling, launch/emulator integration,
+  ROM downloads, or plugin runtime.** These are outside the MVP.
+- **Frontend tests** cover the React UI logic and bindings via mocks; native
+  Wails window behavior is exercised by CI builds, not automated GUI tests.
+- The heartbeat event remains as a small liveness demo; real background work
+  uses the persistent task queue.
 
-## Task boundary
+## Project history
 
-LS-T002 adds the standalone ROM scanner. LS-T003-A adds the in-memory gamelist
-parser/editor; LS-T003-B adds safe writes for the already-loaded
-`gamelist.xml`. This task does not add ScreenScraper or other providers, media
-downloads, database library tables, worker pools, a lock, or a full library UI.
-Those require later tasks.
+- LS-T001: Wails/Go/React/SQLite desktop foundation — ACCEPTED
+- LS-T002: read-only Batocera ROM scanner — ACCEPTED
+- LS-T003-A/B: source-preserving gamelist core + safe writes — ACCEPTED
+- LS-T004: metadata model, filename parser, matcher and update planner
+- LS-T005: provider abstraction, redaction, ScreenScraper client + mock provider
+- LS-T006: media download/cache/resize/apply
+- LS-T007: SQLite library schema/repository, persistent task queue
+- LS-T008: desktop library workflow UI + app bindings
+- LS-T009: Library Health
+- LS-T010: cross-platform tests, benchmarks, docs, v0.1 release

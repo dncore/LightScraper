@@ -62,6 +62,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Run frontend tests
+        run: npm test
+
       - name: Check formatting
         run: npm run format:check
 
@@ -117,8 +120,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
 
-      - name: Run gamelist tests
-        run: go test ./internal/library/gamelist
+      - name: Run cross-platform Go tests
+        run: go test ./internal/config ./internal/database ./internal/library/... ./internal/logging ./internal/media ./internal/provider/... ./internal/redact ./internal/tasks
 
       - name: Install frontend dependencies
         working-directory: frontend
