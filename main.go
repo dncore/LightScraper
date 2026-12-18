@@ -49,8 +49,9 @@ func run() error {
 	}()
 
 	application, err := app.New(app.Options{
-		Store:  store,
-		Logger: logger,
+		Store:   store,
+		Logger:  logger,
+		DataDir: cfg.DataDir,
 		Emitter: func(ctx context.Context, event string, data ...any) {
 			runtime.EventsEmit(ctx, event, data...)
 		},

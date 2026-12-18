@@ -236,12 +236,12 @@ type ROM struct {
 
 // ROMFilter selects a page of ROMs.
 type ROMFilter struct {
-	SystemID       string
-	Search         string
-	MatchStatus    string
-	IncludeMissing bool
-	Limit          int
-	Offset         int
+	SystemID       string `json:"systemId"`
+	Search         string `json:"search"`
+	MatchStatus    string `json:"matchStatus"`
+	IncludeMissing bool   `json:"includeMissing"`
+	Limit          int    `json:"limit"`
+	Offset         int    `json:"offset"`
 }
 
 const romColumns = `id, system_id, relative_path, name, extension, size_bytes, mod_time, display_name,

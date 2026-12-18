@@ -60,7 +60,11 @@ func Match(query Query, candidates []Candidate) MatchResult {
 		limit = maxAlternatives + 1
 	}
 	if limit > 1 {
-		result.Alternatives = append(result.Alternatives, scored[1:limit]...)
+		for _, alternative := range scored[1:limit] {
+			if alternative.Score >= ReviewThreshold {
+				result.Alternatives = append(result.Alternatives, alternative)
+			}
+		}
 	}
 
 	switch {

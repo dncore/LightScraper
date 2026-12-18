@@ -79,3 +79,18 @@ func hashBytes(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+// NewDownload builds a Download from transformed bytes (for example after
+// image resizing), computing its size and SHA-256.
+func NewDownload(data []byte, contentType, extension string, width, height int) Download {
+	copied := append([]byte(nil), data...)
+	return Download{
+		Data:        copied,
+		ContentType: contentType,
+		Extension:   extension,
+		SHA256:      hashBytes(copied),
+		Size:        int64(len(copied)),
+		Width:       width,
+		Height:      height,
+	}
+}
