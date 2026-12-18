@@ -1,0 +1,31 @@
+{
+  "response": {
+    "jeux": [
+      {
+        "id": "101",
+        "noms": [
+          {"region": "jp", "text": "DemoQuest JP"},
+          {"region": "us", "text": "DemoQuest"},
+          {"region": "eu", "text": "DemoQuest Europe"}
+        ],
+        "dates": [
+          {"region": "us", "text": "1990-05-01"},
+          {"region": "jp", "text": "1990-04-01T00:00:00"}
+        ],
+        "developpeur": {"text": "Demo Studio"},
+        "editeur": {"text": "Demo Publishing"},
+        "genre": {"id": "5", "noms": [{"langue": "en", "text": "Adventure"}, {"langue": "fr", "text": "Aventure"}]},
+        "joueurs": {"text": "1"},
+        "note": {"text": "16"},
+        "synopsis": [
+          {"langue": "fr", "text": "Une aventure de demonstration."},
+          {"langue": "en", "text": "A demo adventure."}
+        ],
+        "medias": [
+          {"type": "box-2D", "region": "us", "url": "https://media.example.invalid/demoquest-box.png", "format": "png"}
+        ]
+      },
+      {"id": "102", "noms": [{"region": "us", "text": "DemoQuest II"}]}
+    ]
+  }
+}

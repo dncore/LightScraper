@@ -1,0 +1,35 @@
+{
+  "response": {
+    "jeu": {
+      "id": "101",
+      "noms": [
+        {"region": "jp", "text": "DemoQuest JP"},
+        {"region": "us", "text": "DemoQuest"},
+        {"region": "eu", "text": "DemoQuest Europe"}
+      ],
+      "synopsis": [
+        {"langue": "fr", "text": "Une aventure de demonstration."},
+        {"langue": "en", "text": "A demo adventure."}
+      ],
+      "dates": [
+        {"region": "jp", "text": "1990-04-01T00:00:00"},
+        {"region": "us", "text": "1990-05-01"}
+      ],
+      "developpeur": {"text": "Demo Studio"},
+      "editeur": {"text": "Demo Publishing"},
+      "genre": {"id": "5", "noms": [{"langue": "en", "text": "Adventure"}]},
+      "joueurs": {"text": "1"},
+      "note": {"text": "16"},
+      "famille": {"text": "Demo Family"},
+      "medias": [
+        {"type": "ss", "region": "eu", "url": "https://media.example.invalid/ss-eu.png"},
+        {"type": "ss", "region": "us", "url": "https://media.example.invalid/ss-us.png"},
+        {"type": "box-2D", "region": "us", "url": "https://media.example.invalid/box.png"},
+        {"type": "wheel", "region": "wor", "url": "https://media.example.invalid/wheel.png"},
+        {"type": "video-normalized", "region": "us", "url": "https://media.example.invalid/video.mp4"},
+        {"type": "unknown-type", "region": "us", "url": "https://media.example.invalid/skip.bin"},
+        {"type": "sstitle", "region": "us", "url": "http://[bad"}
+      ]
+    }
+  }
+}
