@@ -266,3 +266,67 @@ func TestNewWithInvalidProviderEnvFails(t *testing.T) {
 		t.Fatal("invalid ScreenScraper base URL should fail provider setup")
 	}
 }
+
+func TestAppStartupRecoversInterruptedPersistentTask(t *testing.T) {
+	dataDir := t.TempDir()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "nes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "nes", "_info.txt"), []byte("ROM files extensions accepted: \".nes\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "nes", "Recover Me (USA).nes"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dataDir, "lightscraper.db")
+	dbStore, err := database.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a previous process that crashed while a scan task was running.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := dbStore.DB().Exec(
+		`INSERT INTO tasks (type, state, payload_json, created_at, updated_at) VALUES ('scan', 'running', ?, ?, ?)`,
+		`{"root":"`+root+`"}`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := dbStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := database.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	application, err := New(Options{
+		Store: reopened, Logger: logger, DataDir: dataDir,
+		Providers: provider.NewRegistry(mock.New("mock", "Mock", nil)),
+		Emitter:   func(context.Context, string, ...any) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.Startup(context.Background())
+	t.Cleanup(func() { application.Shutdown(context.Background()) })
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		tasksList, err := application.ListTasks(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tasksList) == 1 && tasksList[0].State == tasks.StateSucceeded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("recovered task did not succeed: %+v", tasksList)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	systems, err := application.ListSystems()
+	if err != nil || len(systems) != 1 || systems[0].ROMCount != 1 {
+		t.Fatalf("recovered scan results missing: %+v err=%v", systems, err)
+	}
+}

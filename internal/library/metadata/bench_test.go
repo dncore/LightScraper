@@ -43,3 +43,38 @@ func BenchmarkMatchThirtyCandidates(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkMatchWorkload(b *testing.B) {
+	candidates := make([]Candidate, 0, 30)
+	for i := 0; i < 30; i++ {
+		candidates = append(candidates, Candidate{
+			ProviderID: "bench", GameID: fmt.Sprintf("game-%d", i), SystemID: "nes",
+			Title: fmt.Sprintf("Benchmark Game %d", i), Regions: []string{"usa"},
+		})
+	}
+	for _, size := range []int{1000, 10000, 50000} {
+		b.Run(fmt.Sprintf("queries_%d", size), func(b *testing.B) {
+			queries := make([]Query, size)
+			for i := 0; i < size; i++ {
+				queries[i] = Query{
+					SystemID: "nes",
+					FileName: fmt.Sprintf("Benchmark Game %d (USA) (Rev 1).nes", i%30),
+				}
+			}
+			b.ResetTimer()
+			b.ReportAllocs()
+			for iteration := 0; iteration < b.N; iteration++ {
+				auto := 0
+				for i := 0; i < size; i++ {
+					result := Match(queries[i], candidates)
+					if result.Status == MatchAuto {
+						auto++
+					}
+				}
+				if auto != size {
+					b.Fatalf("auto matched %d of %d", auto, size)
+				}
+			}
+		})
+	}
+}

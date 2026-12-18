@@ -527,3 +527,42 @@ func TestConfigFromEnv(t *testing.T) {
 		t.Fatalf("nil getenv must produce empty config: %+v", empty)
 	}
 }
+
+func TestHTTPTimeoutIsClassifiedAndRedacted(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(1500 * time.Millisecond):
+			_, _ = w.Write(fixture(t, "game.json"))
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	cfg := testConfig(server.URL + "/api2")
+	cfg.HTTPClient = &http.Client{Timeout: 60 * time.Millisecond}
+	client, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = client.Fetch(context.Background(), metadata.Candidate{GameID: "101"})
+	if !errors.Is(err, provider.ErrUpstream) {
+		t.Fatalf("timeout err=%v want ErrUpstream", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("HTTP timeout was not honored: %v", elapsed)
+	}
+	for _, secret := range []string{"dev-password-sentinel", "member-password-sentinel", "dev-id-sentinel", "member-user-sentinel"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("timeout error leaked secret %q: %v", secret, err)
+		}
+	}
+
+	// A caller-supplied context deadline is surfaced as context.DeadlineExceeded.
+	slowCfg := testConfig(server.URL + "/api2")
+	slowClient, _ := New(slowCfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := slowClient.Fetch(ctx, metadata.Candidate{GameID: "101"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("context deadline err=%v", err)
+	}
+}

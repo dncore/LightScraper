@@ -51,3 +51,23 @@ func BenchmarkParseEditMarshal(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkGamelistDataset(b *testing.B) {
+	for _, entries := range []int{1000, 10000, 50000} {
+		b.Run(fmt.Sprintf("parse_%d", entries), func(b *testing.B) {
+			data := syntheticGamelist(entries)
+			b.ReportAllocs()
+			b.SetBytes(int64(len(data)))
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				doc, err := Parse("/roms/nes", data)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if doc.EntryCount() != entries {
+					b.Fatalf("parsed %d entries, want %d", doc.EntryCount(), entries)
+				}
+			}
+		})
+	}
+}

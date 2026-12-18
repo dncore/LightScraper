@@ -166,7 +166,9 @@ Local data: default data directory is the platform user config directory plus
   servers with fake credentials.
 
 See `docs/architecture.md`, `docs/privacy.md`, `docs/rom-scanner.md`,
-`docs/gamelist-compatibility.md`, and `docs/gamelist-write.md` for details.
+`docs/gamelist-compatibility.md`, `docs/gamelist-write.md`, and
+`docs/mvp-acceptance.md` (feature-to-test traceability, platform evidence,
+manual smoke procedure, performance baseline and release checklist) for details.
 
 ## Repository layout
 
@@ -191,7 +193,7 @@ internal/logging/, version/     Logging and build metadata
 frontend/                       React + TypeScript UI, Wails bindings, Vitest tests
 build/                          Wails platform metadata
 .github/workflows/              CI and tag-driven release workflows
-docs/                           Compatibility, scanner, write and architecture docs
+docs/                           Compatibility, scanner, write, architecture, privacy, acceptance docs
 ```
 
 ## Tests and checks
@@ -212,6 +214,10 @@ go test -run=^$ -fuzz=FuzzMatchScoreBounds -fuzztime=5s ./internal/library/metad
 
 # Benchmarks (optional)
 go test -run=^$ -bench=. -benchtime=200ms ./internal/library/metadata ./internal/library/gamelist
+go test -run=^$ -bench=BenchmarkScanDataset -benchtime=3x -benchmem ./internal/library/scanner
+go test -run=^$ -bench='BenchmarkReplaceScanDataset|BenchmarkListROMsPage' -benchtime=3x -benchmem ./internal/library/store
+go test -run=^$ -bench=BenchmarkMatchWorkload -benchtime=3x -benchmem ./internal/library/metadata
+go test -run=^$ -bench=BenchmarkGamelistDataset -benchtime=3x -benchmem ./internal/library/gamelist
 ```
 
 Frontend:
@@ -249,11 +255,14 @@ building and attaching Linux/macOS/Windows artifacts to a GitHub Release.
 
 ## Platform verification status
 
-| Platform | Build | Actual launch |
-| --- | --- | --- |
-| Linux amd64 | Verified in CI; earlier task verified locally | Verified locally in LS-T001 (Xvfb/X11); GUI workflow changes verified by tests |
-| macOS arm64 | Built locally on macOS arm64 and in CI | Not manually GUI-launched in CI; backend/UI tests pass locally |
-| Windows amd64 | Built and tested in CI | Not manually launched |
+| Platform | Build | Native automated tests | Packaged GUI launch smoke |
+| --- | --- | --- | --- |
+| Linux amd64 | Verified in CI (CI + release workflows) | Cross-platform Go tests pass in CI | NOT RUN (no GUI session available in LS-T011); earlier LS-T001 verification was a minimal skeleton launch under Xvfb/X11 |
+| macOS arm64 | Built locally and in CI | Go tests/race and frontend Vitest pass locally and in CI | Verified in LS-T011 with synthetic library: native folder picker, scan, views, clean shutdown (local build and extracted v0.1.0 release app) |
+| Windows amd64 | Verified in CI | Cross-platform Go tests pass natively in CI | NOT RUN (no Windows host available) |
+
+See `docs/mvp-acceptance.md` for the full platform evidence matrix, live-provider
+status (NOT RUN without authorized credentials), and known limitations.
 
 Code signing, notarization, installers and auto-update are not part of v0.1.
 

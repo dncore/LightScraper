@@ -312,3 +312,58 @@ func TestValidateURLShape(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadRedirectTargetsAreRevalidated(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/to-file":
+			http.Redirect(w, r, "file:///etc/passwd", http.StatusFound)
+		case "/to-localhost":
+			http.Redirect(w, r, "http://localhost:1/secret", http.StatusFound)
+		case "/to-userinfo":
+			http.Redirect(w, r, "http://user:pass@127.0.0.1:1/secret", http.StatusFound)
+		default:
+			_, _ = w.Write(makePNGColor(t))
+		}
+	}))
+	defer server.Close()
+	d := testDownloader(t, true, nil)
+	for _, path := range []string{"/to-file", "/to-localhost", "/to-userinfo"} {
+		_, err := d.Download(context.Background(), server.URL+path, metadata.MediaImage)
+		if !errors.Is(err, ErrUnsafeURL) {
+			t.Errorf("redirect %s err=%v want ErrUnsafeURL", path, err)
+		}
+		for _, secret := range []string{"pass", "secret"} {
+			if err != nil && strings.Contains(err.Error(), secret) {
+				t.Errorf("redirect error leaked %q: %v", secret, err)
+			}
+		}
+	}
+}
+
+func TestDownloadInterruptedMidStreamDoesNotReturnData(t *testing.T) {
+	pngData := makePNGColor(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngData[:len(pngData)/2])
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	d := testDownloader(t, true, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		cancel()
+	}()
+	result, err := d.Download(ctx, server.URL+"/partial.png", metadata.MediaImage)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted download err=%v want context.Canceled", err)
+	}
+	if len(result.Data) != 0 {
+		t.Fatalf("interrupted download returned partial data: %d bytes", len(result.Data))
+	}
+}

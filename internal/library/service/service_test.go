@@ -46,6 +46,8 @@ type testEnv struct {
 	cache    *media.Cache
 	root     string
 	mediaURL string
+	dbPath   string
+	dbStore  *database.Store
 }
 
 func newTestEnv(t *testing.T, catalog func(mediaURL string) []mock.Game) *testEnv {
@@ -62,7 +64,8 @@ func newTestEnv(t *testing.T, catalog func(mediaURL string) []mock.Game) *testEn
 	}))
 	t.Cleanup(server.Close)
 
-	dbStore, err := database.Open(filepath.Join(t.TempDir(), "service.db"))
+	dbPath := filepath.Join(t.TempDir(), "service.db")
+	dbStore, err := database.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +92,7 @@ func newTestEnv(t *testing.T, catalog func(mediaURL string) []mock.Game) *testEn
 	t.Cleanup(manager.Stop)
 
 	root := t.TempDir()
-	return &testEnv{service: library, repo: repo, manager: manager, cache: cache, root: root, mediaURL: server.URL}
+	return &testEnv{service: library, repo: repo, manager: manager, cache: cache, root: root, mediaURL: server.URL, dbPath: dbPath, dbStore: dbStore}
 }
 
 func writeROMLibrary(t *testing.T, root string) {
