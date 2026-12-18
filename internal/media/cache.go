@@ -45,7 +45,8 @@ func (c *Cache) Resolve(relative string) (string, error) {
 		return "", ErrUnsafePath
 	}
 	normalized := filepath.FromSlash(relative)
-	if filepath.IsAbs(normalized) {
+	if filepath.IsAbs(normalized) || filepath.VolumeName(normalized) != "" ||
+		strings.HasPrefix(relative, "/") || strings.HasPrefix(relative, "\\") || strings.Contains(relative, ":") {
 		return "", ErrUnsafePath
 	}
 	full := filepath.Join(c.root, filepath.Clean(normalized))

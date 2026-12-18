@@ -639,11 +639,11 @@ func snapshotTree(t *testing.T, root string) map[string]treeSnapshot {
 			return err
 		}
 		snapshot := treeSnapshot{
-			Mode:    info.Mode(),
-			Size:    info.Size(),
-			ModTime: info.ModTime(),
+			Mode: info.Mode(),
+			Size: info.Size(),
 		}
 		if info.Mode().IsRegular() {
+			snapshot.ModTime = info.ModTime()
 			content, err := os.ReadFile(path)
 			if err != nil {
 				return err
