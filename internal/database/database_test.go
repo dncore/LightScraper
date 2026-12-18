@@ -22,8 +22,8 @@ func TestOpenMigratesAndReopenIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema version: %v", err)
 	}
-	if version != 1 {
-		t.Fatalf("expected schema version 1, got %d", version)
+	if version != 2 {
+		t.Fatalf("expected schema version 2, got %d", version)
 	}
 
 	var appliedAt string
@@ -51,16 +51,16 @@ func TestOpenMigratesAndReopenIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema version after reopen: %v", err)
 	}
-	if version != 1 {
-		t.Fatalf("expected schema version 1 after reopen, got %d", version)
+	if version != 2 {
+		t.Fatalf("expected schema version 2 after reopen, got %d", version)
 	}
 
 	var count int
 	if err := reopened.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("expected one migration row after reopen, got %d", count)
+	if count != 2 {
+		t.Fatalf("expected two migration rows after reopen, got %d", count)
 	}
 
 	var appliedAtAfterReopen string

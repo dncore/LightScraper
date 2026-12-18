@@ -134,3 +134,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 	}
 	return s.migrate(ctx, embeddedMigrations)
 }
+
+// DB returns the underlying handle so repository packages can share the
+// configured connection. Callers must not close it; Store.Close owns it.
+func (s *Store) DB() *sql.DB {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.db
+}

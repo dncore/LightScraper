@@ -308,7 +308,10 @@ func (d *Document) refreshSnapshot(output []byte, tempInfo os.FileInfo) error {
 	d.Root = parsed.Root
 	d.RootAttributes = parsed.RootAttributes
 	d.Other = parsed.Other
+	d.rootEl = parsed.rootEl
 	d.edits = nil
+	d.pendingEntries = nil
+	d.createdNew = false
 	d.loadedFileInfo = current.info
 	d.loadedHash = current.hash
 	d.loadedSize = current.info.Size()

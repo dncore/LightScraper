@@ -65,6 +65,8 @@ var (
 	ErrPostCommitVerify           = errors.New("gamelist: cannot verify target after replace")
 	ErrCommitUnknown              = errors.New("gamelist: cannot determine replace result")
 	ErrDocumentStale              = errors.New("gamelist: document snapshot is stale")
+	ErrAlreadyExists              = errors.New("gamelist: target file already exists")
+	ErrCreatePublish              = errors.New("gamelist: cannot publish new gamelist.xml")
 	ErrCleanup                    = errors.New("gamelist: cannot remove temporary file")
 )
 
@@ -170,9 +172,12 @@ type Document struct {
 	Other          []RawTopLevel
 	SourceHash     [32]byte
 
-	source []byte
-	refs   []entryRef
-	edits  []edit
+	source         []byte
+	refs           []entryRef
+	edits          []edit
+	pendingEntries []NewEntry
+	rootEl         *element
+	createdNew     bool
 
 	loadedPath     string
 	loadedDir      string
@@ -189,9 +194,10 @@ type Document struct {
 
 // entryRef maps a public Entry back to its parsed source element and fields.
 type entryRef struct {
-	index  int
-	el     *element
-	fields []fieldRef
+	index   int
+	el      *element
+	fields  []fieldRef
+	pending bool
 }
 
 type fieldRef struct {
@@ -214,6 +220,7 @@ type edit struct {
 	fieldOrdinal int
 	newValue     string
 	add          bool
+	addEntry     bool
 }
 
 type editKind uint8
@@ -222,6 +229,21 @@ const (
 	editReplace editKind = iota
 	editInsert
 )
+
+// NewField is one child element of a new entry added through AddEntry.
+type NewField struct {
+	Name  string
+	Value string
+}
+
+// NewEntry describes a game or folder entry to append to a gamelist document.
+// Path becomes the required <path> child; Fields must use known gamelist field
+// names and must not duplicate each other or "path".
+type NewEntry struct {
+	Kind   EntryKind
+	Path   string
+	Fields []NewField
+}
 
 // CommitStatus reports whether a Save replace operation is known to have
 // happened. It does not describe durability.

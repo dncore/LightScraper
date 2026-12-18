@@ -84,13 +84,12 @@ func (d *Document) markStale(reason error) {
 // Field returns a copy of the requested field, using the entry namespace and an
 // explicit duplicate occurrence. It returns false when the field is absent.
 func (d *Document) Field(entryIndex int, name string, occurrence int) (Field, bool) {
-	if d == nil || entryIndex < 0 || entryIndex >= len(d.refs) || entryIndex >= len(d.Entries) || occurrence < 0 {
+	if d == nil || entryIndex < 0 || entryIndex >= len(d.Entries) || occurrence < 0 {
 		return Field{}, false
 	}
-	ref := d.refs[entryIndex]
-	for _, field := range ref.fields {
-		if field.name.Local == name && field.name.Namespace == ref.el.qname.Namespace && field.ordinal == occurrence {
-			return d.Entries[entryIndex].Fields[field.fieldIndex], true
+	for _, field := range d.Entries[entryIndex].Fields {
+		if field.Name.Local == name && field.Name.Namespace == d.Root.Namespace && field.Ordinal == occurrence {
+			return field, true
 		}
 	}
 	return Field{}, false
@@ -121,6 +120,9 @@ func (d *Document) SetField(entryIndex int, name string, occurrence int, value s
 	}
 
 	ref := &d.refs[entryIndex]
+	if ref.el == nil || ref.pending {
+		return fmt.Errorf("%w: entry was added in memory", ErrUnsupportedMutation)
+	}
 	var matched *fieldRef
 	for index := range ref.fields {
 		field := &ref.fields[index]
@@ -210,6 +212,9 @@ func (d *Document) AddField(entryIndex int, name, value string) error {
 		return fmt.Errorf("%w: %d", ErrEntryIndex, entryIndex)
 	}
 	ref := &d.refs[entryIndex]
+	if ref.el == nil || ref.pending {
+		return fmt.Errorf("%w: entry was added in memory", ErrUnsupportedMutation)
+	}
 	if ref.el.selfClosing {
 		return fmt.Errorf("%w: entry is self-closing", ErrUnsupportedMutation)
 	}
@@ -297,7 +302,7 @@ func (d *Document) marshal(systemDir string) ([]byte, error) {
 	if d == nil {
 		return nil, ErrEdit
 	}
-	if len(d.edits) == 0 {
+	if len(d.edits) == 0 && len(d.pendingEntries) == 0 {
 		return append([]byte(nil), d.source...), nil
 	}
 	if len(d.Entries) != len(d.refs) {
@@ -305,8 +310,21 @@ func (d *Document) marshal(systemDir string) ([]byte, error) {
 	}
 
 	edits := append([]edit(nil), d.edits...)
+	if len(d.pendingEntries) > 0 {
+		if d.rootEl == nil {
+			return nil, fmt.Errorf("%w: missing root element index", ErrEdit)
+		}
+		rootEdit, err := d.buildPendingEntriesEdit()
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, rootEdit)
+	}
 	sort.SliceStable(edits, func(i, j int) bool {
-		return edits[i].start < edits[j].start
+		if edits[i].start != edits[j].start {
+			return edits[i].start < edits[j].start
+		}
+		return edits[i].end < edits[j].end
 	})
 	output, err := applyEdits(d.source, edits)
 	if err != nil {
@@ -327,12 +345,20 @@ func (d *Document) marshal(systemDir string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: root changed from %v to %v", ErrEdit, d.Root, parsed.Root)
 	}
 	for _, pending := range edits {
+		if pending.addEntry {
+			continue
+		}
 		entry, ok := findParsedEntry(parsed, pending.entryIndex, pending.fieldName, pending.fieldOrdinal)
 		if !ok {
 			return nil, fmt.Errorf("%w: edited field %s[%d] missing after reparse", ErrEdit, pending.fieldName.Local, pending.fieldOrdinal)
 		}
 		if entry.Value != pending.newValue {
 			return nil, fmt.Errorf("%w: field %s[%d] value mismatch after reparse", ErrEdit, pending.fieldName.Local, pending.fieldOrdinal)
+		}
+	}
+	if len(d.pendingEntries) > 0 {
+		if err := verifyPendingEntries(parsed, d.pendingEntries, len(d.Entries)-len(d.pendingEntries)); err != nil {
+			return nil, err
 		}
 	}
 	return output, nil
